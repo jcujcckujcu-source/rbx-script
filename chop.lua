@@ -1,156 +1,111 @@
--- ChopEgg_MAX_v3.lua
--- target: Roblox place 86473586185495
--- optimized: anti-ban, anti-afk, smooth-tp, esp
-
+-- ChopEgg_v4_Pickup.lua
 local Players = game:GetService("Players")
 local CoreGui = game:GetService("CoreGui")
-local RunService = game:GetService("RunService")
 local WS = workspace
 local LP = Players.LocalPlayer
 
--- ================= CONFIG =================
-local CFG = {
-    auto_chop = true,
-    auto_egg = true,
-    esp_trees = true,
-    esp_eggs = true,
-    smooth_tp = true,       -- плавный телепорт (меньше палева)
-    anti_afk = true,
-    cooldown = 0.35,        -- СЕК. НЕ СТАВЬ МЕНЬШЕ 0.25!
-    radius = 250,           -- радиус поиска
-    key_toggle = Enum.KeyCode.RightShift
-}
--- ==========================================
-
 local running = true
-local last_action = 0
+local hl_map = {}
+local cooldown = 0.2 -- Скорость (не ставь 0.05, выкинет)
 
-local function get_root()
-    local c = LP.Character
-    return c and c:FindFirstChild("HumanoidRootPart")
-end
-
-local function is_tree(obj)
-    local n = string.lower(obj.Name)
-    return n:find("tree") or n:find("wood") or n:find("log") or n:find("chop") or n:find("oak") or n:find("pine") or n:find("maple")
-end
-
-local function is_egg(obj)
-    local n = string.lower(obj.Name)
-    return n:find("egg") or n:find("grow") or n:find("incubat") or n:find("hatch") or n:find("nest")
-end
-
--- ============ Сбор объектов ============
-local trees, eggs = {}, {}
-local function scan()
-    trees, eggs = {}, {}
+-- ============ Поиск всего, что можно подобрать ============
+local function scan_pickups()
+    local items = {}
     for _, v in ipairs(WS:GetDescendants()) do
-        if v:IsA("BasePart") or v:IsA("Model") then
-            if is_tree(v) then table.insert(trees, v) end
-            if is_egg(v) then table.insert(eggs, v) end
+        -- Ищем предметы с именем типа "Log", "Wood", "Fruit", "Grapes" и т.д.
+        if v:IsA("BasePart") and (v.Name:lower():find("log") or 
+                                  v.Name:lower():find("wood") or 
+                                  v.Name:lower():find("fruit") or 
+                                  v.Name:lower():find("grape") or 
+                                  v.Name:lower():find("choco") or
+                                  v.Name:lower():find("banana") or
+                                  v.Name:lower():find("egg")) then
+            table.insert(items, v)
         end
     end
+    return items
 end
 
--- ============ ESP ============
-local hl_trees, hl_eggs = {}, {}
-local function draw_hl(map, obj, color)
-    if map[obj] and map[obj].Parent then return end
-    local h = Instance.new("Highlight")
-    h.FillColor = color
-    h.FillTransparency = 0.7
-    h.OutlineColor = color
-    h.OutlineTransparency = 0
-    h.Adornee = obj
-    h.Parent = CoreGui
-    map[obj] = h
-end
-
-local function clean_hl(map)
-    for obj, h in pairs(map) do
-        if not obj or not obj.Parent then h:Destroy(); map[obj] = nil end
+-- ============ Поиск деревьев (по звуку / по типу) ============
+-- В этой игре деревья - это модели с коллизией, на которые можно кликнуть
+local function scan_trees()
+    local trees = {}
+    for _, v in ipairs(WS:GetDescendants()) do
+        if v:IsA("Model") and (v.Name:lower():find("tree") or v.Name:lower():find("oak") or v.Name:lower():find("maple")) then
+            table.insert(trees, v)
+        end
     end
+    return trees
 end
 
--- ============ Действие (Телепорт + Клик) ============
-local function execute_action(obj)
-    local r = get_root()
-    if not r or not obj then return end
+-- ============ Логика клика ============
+local function interact(obj)
+    local r = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not r then return end
     
-    local target_pos = obj.Position + Vector3.new(0, 3, 0)
-    local old_cf = r.CFrame
-    
-    -- Проверка на расстояние
-    if (r.Position - obj.Position).Magnitude > CFG.radius then return end
+    local pos = obj:IsA("BasePart") and obj.Position or (obj:FindFirstChildWhichIsA("BasePart") and obj:FindFirstChildWhichIsA("BasePart").Position)
+    if not pos then return end
 
-    -- Телепорт (или плавный подлет)
-    if CFG.smooth_tp then
-        r.CFrame = r.CFrame:Lerp(CFrame.new(target_pos), 1) -- 1 = мгновенно, но через CFrame
-    else
-        r.CFrame = CFrame.new(target_pos)
-    end
+    -- Телепорт
+    local old = r.CFrame
+    r.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
+    task.wait(0.1)
     
-    task.wait(0.1) -- Даем серверу увидеть позицию
-
     -- Взаимодействие
     local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
     if prompt then
-        if fireproximityprompt then
-            pcall(fireproximityprompt, prompt)
+        if fireproximityprompt then pcall(fireproximityprompt, prompt)
         else
-            pcall(function()
-                prompt:InputHoldBegin()
-                task.wait(prompt.HoldDuration or 0.1)
-                prompt:InputHoldEnd()
-            end)
+            prompt:InputHoldBegin(); task.wait(0.05); prompt:InputHoldEnd()
         end
     else
         local cd = obj:FindFirstChildWhichIsA("ClickDetector", true)
         if cd then pcall(fireclickdetector, cd) end
     end
-
+    
     task.wait(0.05)
-    r.CFrame = old_cf -- Возврат на место
+    r.CFrame = old
 end
 
--- ============ Main Loop ============
+-- ============ ESP ============
+local function add_hl(obj)
+    if hl_map[obj] then return end
+    local h = Instance.new("Highlight")
+    h.FillColor = Color3.fromRGB(255, 255, 0)
+    h.OutlineColor = Color3.fromRGB(255, 255, 0)
+    h.FillTransparency = 0.5
+    h.Adornee = obj
+    h.Parent = CoreGui
+    hl_map[obj] = h
+end
+
+-- ============ Main ============
 task.spawn(function()
     while true do
         task.wait(0.5)
-        scan()
+        local pickups = scan_pickups()
+        local trees = scan_trees()
         
-        -- ESP
-        if CFG.esp_trees then
-            for _, t in ipairs(trees) do draw_hl(hl_trees, t, Color3.fromRGB(0, 255, 100)) end
-            clean_hl(hl_trees)
-        end
-        if CFG.esp_eggs then
-            for _, e in ipairs(eggs) do draw_hl(hl_eggs, e, Color3.fromRGB(255, 220, 0)) end
-            clean_hl(hl_eggs)
-        end
-
-        -- Action
+        -- Подсвечиваем всё, что можно подобрать
+        for _, p in ipairs(pickups) do add_hl(p) end
+        
         if running then
-            local now = os.clock()
-            if now - last_action > CFG.cooldown then
-                local r = get_root()
-                if r then
-                    -- Ищем ближайшее
-                    local best, best_d = nil, CFG.radius
-                    if CFG.auto_chop then
-                        for _, t in ipairs(trees) do
-                            local d = (t.Position - r.Position).Magnitude
-                            if d < best_d then best_d, best = d, t end
-                        end
-                        if best then execute_action(best); last_action = now end
+            local r = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+            if r then
+                -- Сначала деревья (если они есть в поле зрения)
+                for _, t in ipairs(trees) do
+                    if (t:GetPivot().Position - r.Position).Magnitude < 150 then
+                        interact(t)
+                        task.wait(cooldown)
+                        break
                     end
-                    
-                    if not best and CFG.auto_egg then
-                        for _, e in ipairs(eggs) do
-                            local d = (e.Position - r.Position).Magnitude
-                            if d < best_d then best_d, best = d, e end
-                        end
-                        if best then execute_action(best); last_action = now end
+                end
+                
+                -- Потом сбор предметов (бревна, фрукты)
+                for _, p in ipairs(pickups) do
+                    if (p.Position - r.Position).Magnitude < 50 then
+                        interact(p)
+                        task.wait(0.1)
                     end
                 end
             end
@@ -158,22 +113,11 @@ task.spawn(function()
     end
 end)
 
--- ============ Anti-AFK ============
-if CFG.anti_afk then
-    LP.Idled:Connect(function()
-        game:GetService("VirtualUser"):CaptureController()
-        game:GetService("VirtualUser"):ClickButton2(Vector2.new())
-        print("[v3] Anti-AFK сработал")
-    end)
-end
-
--- ============ Toggle ============
 game:GetService("UserInputService").InputBegan:Connect(function(input, gp)
     if gp then return end
-    if input.KeyCode == CFG.key_toggle then
+    if input.KeyCode == Enum.KeyCode.RightShift then
         running = not running
-        print("[v3] " .. (running and "ON" or "OFF"))
+        print("[v4] " .. (running and "ON" or "OFF"))
     end
 end)
-
-print("[v3] MAXIMUM LOADED. RightShift toggles. Cooldown: " .. CFG.cooldown)
+print("[v4] Загружен. Ищет бревна, фрукты и деревья. RightShift - вкл/выкл.")
