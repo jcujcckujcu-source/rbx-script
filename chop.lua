@@ -1,103 +1,121 @@
--- ChopEgg_REAL_v5.lua
--- Chop a Tree and Grow an Egg (place 86473586185495)
--- Авто-рубка + авто-сбор фруктов + авто-кормление яйца на базе
+-- ChopTree_REAL_v6.lua
+-- Реальный скрипт для "Chop a Tree and Grow an Egg" (Place ID: 86473586185495)
+-- Работает через интерфейс игры (Auto Swing) и подбор предметов.
 
 local Players = game:GetService("Players")
 local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
 local WS = workspace
 local LP = Players.LocalPlayer
 
--- ================= CONFIG =================
-local CFG = {
-    auto_chop      = true,
-    auto_pickup    = true,
-    auto_feed      = true,      -- кормить яйцо на базе
-    auto_train     = false,     -- бег на дорожке (включи, если надо)
-    esp_trees      = true,
-    esp_fruits     = true,
-    esp_eggs       = true,
-    delay          = 0.35,      -- НЕ СТАВЬ МЕНЬШЕ 0.25 — бан
-    radius_chop    = 200,
-    radius_pickup  = 60,
-    radius_base    = 30,
-    key_toggle     = Enum.KeyCode.RightShift,
+-- ================= НАСТРОЙКИ =================
+local SETTINGS = {
+    auto_swing = true,      -- Автоматически нажимать кнопку "Auto Swing"
+    auto_pickup = true,     -- Автоматически подбирать упавшие фрукты
+    esp_trees = true,       -- Подсвечивать деревья
+    esp_fruits = true,      -- Подсвечивать упавшие фрукты
+    click_delay = 0.15,     -- Задержка между кликами (в секундах)
+    pickup_radius = 60,     -- Радиус подбора фруктов
+    key_toggle = Enum.KeyCode.RightShift,
 }
--- ==========================================
+-- ============================================
 
 local running = true
-local last_action = 0
-local hl_trees, hl_fruits, hl_eggs = {}, {}, {}
+local hl_trees, hl_fruits = {}, {}
 
--- ============ helpers ============
-local function root()
-    local c = LP.Character
-    return c and c:FindFirstChild("HumanoidRootPart")
+-- ============ Вспомогательные функции ============
+local function get_root()
+    local char = LP.Character
+    return char and char:FindFirstChild("HumanoidRootPart")
 end
 
 local function lower(s) return string.lower(s or "") end
 
--- Деревья: ищем по именам, но исключаем декор
-local function is_tree(name)
-    local s = lower(name)
-    if s:find("decor") or s:find("sign") or s:find("billboard") then return false end
-    return s:find("tree") or s:find("oak") or s:find("maple") or s:find("birch") or s:find("pine") or s:find("fruit tree")
-end
-
--- Фрукты: то, что можно подобрать (Pick up)
+-- Поиск упавших фруктов (исключаем деревья и декор)
 local function is_fruit(name)
     local s = lower(name)
     if s:find("tree") or s:find("sign") or s:find("decor") then return false end
-    return s:find("apple") or s:find("banana") or s:find("grape") or s:find("fruit") or s:find("choco") or s:find("orange") or s:find("pear")
+    return s:find("apple") or s:find("banana") or s:find("orange") or s:find("pear") or
+           s:find("grape") or s:find("pepper") or s:find("watermelon") or s:find("fruit")
 end
 
--- Яйца на базе: ищем модели/части с именем egg или incubator
-local function is_egg(name)
+-- Поиск деревьев
+local function is_tree(name)
     local s = lower(name)
-    return s:find("egg") or s:find("incubat") or s:find("nest")
+    if s:find("decor") or s:find("sign") or s:find("billboard") then return false end
+    return s:find("tree") or s:find("oak") or s:find("maple") or s:find("birch") or
+           s:find("pine") or s:find("banana") or s:find("apple") or s:find("pepper")
 end
 
--- Универсальный поиск объектов
-local function find_all(pred)
-    local res = {}
+-- Универсальный поиск объектов в Workspace
+local function find_all(predicate)
+    local results = {}
     for _, v in ipairs(WS:GetDescendants()) do
         if v:IsA("Model") or v:IsA("BasePart") then
-            if pred(v.Name) then table.insert(res, v) end
+            if predicate(v.Name) then
+                table.insert(results, v)
+            end
         end
     end
-    return res
+    return results
 end
 
--- Телепорт + взаимодействие (ProximityPrompt / ClickDetector)
-local function interact(target)
-    local r = root()
-    if not r or not target then return end
-    local pos = target:IsA("BasePart") and target.Position
-        or (target:FindFirstChildWhichIsA("BasePart") and target:FindFirstChildWhichIsA("BasePart").Position)
+-- Взаимодействие: подбор фрукта (нажатие E)
+local function pickup_fruit(fruit)
+    local root = get_root()
+    if not root or not fruit then return end
+    local pos = fruit.Position
     if not pos then return end
 
-    local old_cf = r.CFrame
-    r.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
+    local old_cf = root.CFrame
+    root.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
     task.wait(0.1)
 
-    local prompt = target:FindFirstChildWhichIsA("ProximityPrompt", true)
+    local prompt = fruit:FindFirstChildWhichIsA("ProximityPrompt", true)
     if prompt then
-        if fireproximityprompt then pcall(fireproximityprompt, prompt)
+        if fireproximityprompt then
+            pcall(fireproximityprompt, prompt)
         else
             prompt:InputHoldBegin()
             task.wait(prompt.HoldDuration or 0.1)
             prompt:InputHoldEnd()
         end
     else
-        local cd = target:FindFirstChildWhichIsA("ClickDetector", true)
+        local cd = fruit:FindFirstChildWhichIsA("ClickDetector", true)
         if cd then pcall(fireclickdetector, cd) end
     end
 
     task.wait(0.05)
-    r.CFrame = old_cf
+    root.CFrame = old_cf
 end
 
--- ESP (Highlight)
-local function add_hl(map, obj, color)
+-- Поиск и нажатие кнопки "Auto Swing" в интерфейсе
+local function press_auto_swing()
+    local playerGui = LP:FindFirstChild("PlayerGui")
+    if not playerGui then return end
+
+    for _, gui in ipairs(playerGui:GetDescendants()) do
+        if gui:IsA("TextButton") or gui:IsA("ImageButton") then
+            local text = lower(gui.Text)
+            local name = lower(gui.Name)
+
+            if text:find("auto swing") or name:find("swing") then
+                if gui.Visible and gui.AbsoluteSize.Magnitude > 0 then
+                    if firesignal then
+                        pcall(firesignal, gui.MouseButton1Click)
+                    else
+                        pcall(function() gui:Click() end)
+                    end
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- ============ ESP (Подсветка) ============
+local function add_highlight(map, obj, color)
     if map[obj] and map[obj].Parent then return end
     local h = Instance.new("Highlight")
     h.FillColor = color
@@ -108,74 +126,62 @@ local function add_hl(map, obj, color)
     map[obj] = h
 end
 
-local function clean_hl(map)
+local function clean_highlights(map)
     for obj, h in pairs(map) do
-        if not obj or not obj.Parent then h:Destroy(); map[obj] = nil end
+        if not obj or not obj.Parent then
+            h:Destroy()
+            map[obj] = nil
+        end
     end
 end
 
--- ============ Toggle ============
-game:GetService("UserInputService").InputBegan:Connect(function(input, gp)
-    if gp then return end
-    if input.KeyCode == CFG.key_toggle then
+-- ============ Управление (Toggle) ============
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == SETTINGS.key_toggle then
         running = not running
-        print("[REAL v5] " .. (running and "ON" or "OFF"))
+        print("[REAL v6] " .. (running and "ON" or "OFF"))
     end
 end)
 
--- ============ Main loop ============
+-- ============ Основной цикл ============
 task.spawn(function()
     while true do
-        task.wait(0.4)
+        task.wait(SETTINGS.click_delay)
         if not running then continue end
-        local r = root()
-        if not r then continue end
 
-        local now = os.clock()
-        if now - last_action < CFG.delay then continue end
+        local root = get_root()
+        if not root then continue end
 
-        -- 1. Сбор фруктов (рядом)
-        if CFG.auto_pickup then
-            for _, f in ipairs(find_all(is_fruit)) do
-                if (f.Position - r.Position).Magnitude < CFG.radius_pickup then
-                    interact(f); last_action = now; task.wait(0.1); break
+        -- 1. Подбор фруктов
+        if SETTINGS.auto_pickup then
+            for _, fruit in ipairs(find_all(is_fruit)) do
+                if (fruit.Position - root.Position).Magnitude < SETTINGS.pickup_radius then
+                    pickup_fruit(fruit)
+                    break -- Обрабатываем по одному фрукту за цикл
                 end
             end
         end
 
-        -- 2. Рубка деревьев
-        if CFG.auto_chop then
-            for _, t in ipairs(find_all(is_tree)) do
-                local tpos = t:GetPivot().Position
-                if (tpos - r.Position).Magnitude < CFG.radius_chop then
-                    interact(t); last_action = now; task.wait(0.1); break
-                end
-            end
+        -- 2. Нажатие Auto Swing
+        if SETTINGS.auto_swing then
+            press_auto_swing()
         end
 
-        -- 3. Кормление яйца (если рядом с базой и есть фрукты в инвентаре)
-        if CFG.auto_feed then
-            for _, e in ipairs(find_all(is_egg)) do
-                if (e.Position - r.Position).Magnitude < CFG.radius_base then
-                    interact(e); last_action = now; task.wait(0.15); break
-                end
+        -- 3. ESP
+        if SETTINGS.esp_trees then
+            for _, tree in ipairs(find_all(is_tree)) do
+                add_highlight(hl_trees, tree, Color3.fromRGB(0, 255, 100)) -- Зеленый
             end
+            clean_highlights(hl_trees)
         end
-
-        -- 4. ESP
-        if CFG.esp_trees then
-            for _, t in ipairs(find_all(is_tree)) do add_hl(hl_trees, t, Color3.fromRGB(0,255,100)) end
-            clean_hl(hl_trees)
-        end
-        if CFG.esp_fruits then
-            for _, f in ipairs(find_all(is_fruit)) do add_hl(hl_fruits, f, Color3.fromRGB(255,220,0)) end
-            clean_hl(hl_fruits)
-        end
-        if CFG.esp_eggs then
-            for _, e in ipairs(find_all(is_egg)) do add_hl(hl_eggs, e, Color3.fromRGB(0,200,255)) end
-            clean_hl(hl_eggs)
+        if SETTINGS.esp_fruits then
+            for _, fruit in ipairs(find_all(is_fruit)) do
+                add_highlight(hl_fruits, fruit, Color3.fromRGB(255, 220, 0)) -- Желтый
+            end
+            clean_highlights(hl_fruits)
         end
     end
 end)
 
-print("[REAL v5] Загружен. Рубка + сбор + кормление. RightShift — вкл/выкл.")
+print("[REAL v6] Загружен. Авто-рубка + авто-подбор + ESP. RightShift — вкл/выкл.")
